@@ -1,0 +1,54 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip source if needed
+        run: |
+          if [ -f passport-photo-app.zip ]; then
+            unzip -o passport-photo-app.zip
+          fi
+
+      - name: Install XcodeGen and generate project
+        run: |
+          brew install xcodegen
+          if [ -d passport-photo-app ]; then cd passport-photo-app; fi
+          xcodegen generate
+
+      - name: Archive without code signing
+        run: |
+          if [ -d passport-photo-app ]; then cd passport-photo-app; fi
+          xcodebuild archive \
+            -project PassportPhoto.xcodeproj \
+            -scheme PassportPhoto \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/PassportPhoto.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          if [ -d passport-photo-app ]; then cd passport-photo-app; fi
+          APP_PATH=$(find build/PassportPhoto.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
+          echo "App: $APP_PATH"
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build && zip -r PassportPhoto-unsigned.ipa Payload >/dev/null
+          ls -lh PassportPhoto-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PassportPhoto-unsigned-ipa
+          path: |
+            passport-photo-app/build/PassportPhoto-unsigned.ipa
+            build/PassportPhoto-unsigned.ipa
+          if-no-files-found: error
