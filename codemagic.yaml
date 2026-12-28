@@ -1,0 +1,78 @@
+workflows:
+  # 第一步先跑这个：不用签名、不用开发者账号，先验证 Swift 代码能不能编译过。
+  ios-compile-check:
+    name: iOS 编译检查（免签名）
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: 安装 XcodeGen 并生成工程
+        script: |
+          unzip -o passport-photo-app.zip
+          cd passport-photo-app
+          brew install xcodegen
+          xcodegen generate
+      - name: 编译（模拟器，免签名）
+        script: |
+          cd passport-photo-app
+          xcodebuild build \
+            -project PassportPhoto.xcodeproj \
+            -scheme PassportPhoto \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
+    artifacts:
+      - /tmp/xcodebuild_logs/*.log
+
+  # 第二步跑这个：签名并上传 TestFlight。
+  # 前提见 CODEMAGIC.md：开发者账号、App 记录、Codemagic 里名为 codemagic 的
+  # App Store Connect API key、代码签名证书与描述文件、BUNDLE_ID 已换成自己的。
+  ios-testflight:
+    name: iOS TestFlight 发布
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: codemagic
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.example.passportphoto
+      vars:
+        BUNDLE_ID: "com.example.passportphoto"
+        XCODE_SCHEME: "PassportPhoto"
+        # App Store Connect 里 App 的 Apple ID（纯数字），建好 App 记录后填这里
+        APP_STORE_APPLE_ID: "0"
+      xcode: latest
+    scripts:
+      - name: 安装 XcodeGen 并生成工程
+        script: |
+          unzip -o passport-photo-app.zip
+          cd passport-photo-app
+          brew install xcodegen
+          xcodegen generate
+      - name: 设置代码签名
+        script: |
+          cd passport-photo-app
+          xcode-project use-profiles
+      - name: 递增构建号
+        script: |
+          cd passport-photo-app
+          if [ "$APP_STORE_APPLE_ID" != "0" ]; then
+            LATEST_BUILD_NUMBER=$(app-store-connect get-latest-app-store-build-number "$APP_STORE_APPLE_ID")
+            agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
+          fi
+      - name: 构建 IPA
+        script: |
+          xcode-project build-ipa \
+            --project "$CM_BUILD_DIR/passport-photo-app/PassportPhoto.xcodeproj" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - passport-photo-app/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        # 只上传到 TestFlight 供内部测试，不提交外部测试审核、不提交上架审核
+        submit_to_testflight: false
+        submit_to_app_store: false
